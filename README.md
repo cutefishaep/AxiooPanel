@@ -10,13 +10,14 @@ Compact macOS menu bar utility for **Axioo HYPE 5 AMD X3** (AMD Ryzen 5 3500U / 
 
 ### Overview
 
-Axioo Panel runs solely from the macOS menu bar (`LSUIElement = true`, no Dock icon or standalone window). Clicking the menu bar icon opens a compact popover showing live CPU/battery telemetry and switching between the laptop's four OEM ACPI power profiles.
+Axioo Panel runs solely from the macOS menu bar (`LSUIElement = true`, no Dock icon or standalone window). Clicking the menu bar icon opens a compact popover showing live CPU/battery telemetry, switching between the laptop's four OEM ACPI power profiles, and adjusting UVC webcam exposure/brightness controls automatically.
 
 ### Features
 
 - **Live telemetry:** CPU temperature, CPU package power, average CPU frequency, and battery percentage in the top summary bar.
 - **OEM Power Profiles (4 modes):** Switches AMD SMU STAPM/PPT power limits directly via the OEM DSDT table (`\_SB.PCI0.SBRG.EC0.ITS0` / `EC0.LITS` -> `ALIB 0x0C`) through `AxiooPanelUserClient` in `AMDSleepFix.kext` `2.1.1+`.
 - **Keep Profile (`Pertahankan profil`):** Automatically re-applies the selected profile after wake from sleep, power source changes (AC/battery), and every 2 minutes in case the Embedded Controller resets it.
+- **Webcam UVC Controls (`Kamera`):** Fixes the dark default exposure on the built-in SunplusIT (`1bcf:5830`) UVC webcam directly from user-space (no kext or sudo required). Includes **Low-Light (Auto-FPS)** (`AE Priority = 1`), Auto/Manual exposure, Brightness, Backlight Compensation, Gamma, Gain, 3 quick presets (**Bawaan**, **Terang**, **Manual**), and automatic re-apply via CoreMediaIO whenever any app opens the camera or after wake from sleep.
 - **Hardware details:** Charger state, battery health, battery temperature, EC firmware version (`MVER.SVER.KBDV.TVER`), and Fn Lock state.
 - **CPU P-state toggle:** Toggle automatic low-power P-state management (PPM) via `AMDRyzenCPUPowerManagement.kext`.
 - **Launch at login:** Native `SMAppService.mainApp` login item toggle.
@@ -44,7 +45,7 @@ Axioo Panel runs solely from the macOS menu bar (`LSUIElement = true`, no Dock i
 
 ### Installation
 
-1. Download `AxiooPanel-1.0.0.zip` and `AMDSleepFix-2.1.1.zip` from [Releases](https://github.com/cutefishaep/AxiooPanel/releases).
+1. Download `AxiooPanel-1.1.0.zip` and `AMDSleepFix-2.1.1.zip` from [Releases](https://github.com/cutefishaep/AxiooPanel/releases).
 2. Extract `Axioo Panel.app` and move it to `/Applications/`.
 3. Replace `EFI/OC/Kexts/AMDSleepFix.kext` on your OpenCore EFI partition with `AMDSleepFix.kext` (`2.1.1`), then reboot.
    - If you already use the [cutefishaep/hype5x3](https://github.com/cutefishaep/hype5x3) EFI, `config.plist` does not need any changes.
@@ -55,6 +56,7 @@ Axioo Panel runs solely from the macOS menu bar (`LSUIElement = true`, no Dock i
 - `AMDSleepFix.kext` (`2.1.1`) keeps all S3 sleep fixes from `2.0.0` (AMD Picasso `XHC0`/`XHC1`/`GP17` PME clearing and `GPE 25`/`GPE 8` masking) and adds `AxiooPanelUserClient`.
 - Selector `0` (`kAxiooPanelSelGetStatus`) reads EC fields (`ACST`, `CPUT`, `FNLK`, `TPTL`, `MVER`, `SVER`, `KBDV`, `TVER`) from `PNP0C09` (`EC0`).
 - Selector `1` (`kAxiooPanelSelSetProfile`) validates `kIOClientPrivilegeLocalUser` and calls `EC0.LITS(3, idx)` to apply the OEM `ALIB 0x0C` STAPM/PPT power limits directly. The OEM EC query methods `_Q40`/`_Q41` are intentionally not called so SMI port `0xB2` is never written.
+- **UVC Webcam Control:** Sends non-exclusive USB Video Class (`UVC_SET_CUR` / `UVC_GET_CUR`) control requests via `IOUSBInterfaceInterface190` on the VideoControl interface (`1bcf:5830` or any UVC webcam) without conflicting with active camera apps, and listens to `kCMIODevicePropertyDeviceIsRunningSomewhere` in CoreMediaIO (no Camera TCC prompt) to re-apply saved UVC values right after a video stream starts.
 
 ### Hardware Limitations
 
@@ -81,10 +83,13 @@ MACKERNELSDK=/path/to/MacKernelSDK ./scripts/build-kext.sh
 ├── app/
 │   └── Sources/
 │       ├── AxiooPanelApp.swift   # MenuBarExtra entry point (LSUIElement)
+│       ├── CameraController.swift# UVC camera presets, sliders, CMIO stream observer
 │       ├── ContentView.swift     # Compact SwiftUI popover UI
 │       ├── Hardware.swift        # Power profiles, CPU, EC, and battery readers
 │       ├── IOKitBridge.swift     # IOKit IOUserClient wrapper
-│       └── PanelModel.swift      # State, timers, wake/AC re-apply, login item
+│       ├── PanelModel.swift      # State, timers, wake/AC re-apply, login item
+│       ├── UVCBridge.c           # Non-exclusive IOKit USB UVC control requests
+│       └── UVCBridge.h           # C bridging header for UVC controls
 ├── kext/
 │   ├── AMDSleepFix.cpp           # AMDSleepFix 2.1.1 + AxiooPanelUserClient
 │   ├── Info.plist
@@ -110,13 +115,14 @@ MACKERNELSDK=/path/to/MacKernelSDK ./scripts/build-kext.sh
 
 Axioo Panel adalah utilitas menu bar ringan untuk **Axioo HYPE 5 AMD X3** (AMD Ryzen 5 3500U / Radeon Vega 8) di macOS Hackintosh, berpasangan dengan `AMDSleepFix.kext` (`2.1.1+`).
 
-Aplikasi ini hanya tampil di top bar (`LSUIElement = true`, tanpa ikon Dock dan tanpa jendela penuh). Klik ikonnya untuk membuka popover ringkas berisi pemantauan CPU/baterai dan 4 pilihan profil daya bawaan OEM.
+Aplikasi ini hanya tampil di top bar (`LSUIElement = true`, tanpa ikon Dock dan tanpa jendela penuh). Klik ikonnya untuk membuka popover ringkas berisi pemantauan CPU/baterai, 4 pilihan profil daya bawaan OEM, serta pengaturan exposure/kecerahan webcam UVC otomatis.
 
 ### Fitur
 
 - **Pantau real-time:** suhu CPU, daya paket CPU (Watt), rata-rata frekuensi CPU, dan persentase baterai di baris atas.
 - **4 Profil Daya OEM:** mengubah batas daya STAPM/PPT AMD SMU langsung lewat tabel DSDT OEM (`\_SB.PCI0.SBRG.EC0.ITS0` / `EC0.LITS` -> `ALIB 0x0C`) melalui `AxiooPanelUserClient` di `AMDSleepFix.kext` `2.1.1+`.
 - **Pertahankan profil:** menerapkan ulang profil yang dipilih secara otomatis saat bangun dari sleep, saat charger dicolok/dicabut, dan berkala tiap 2 menit jika EC me-reset batas daya.
+- **Kontrol Kamera UVC (`Kamera`):** mengatasi exposure bawaan yang gelap pada webcam SunplusIT (`1bcf:5830`) langsung dari user-space (tanpa kext/sudo). Menyediakan toggle **Low-Light (Auto-FPS)** (`AE Priority = 1`), Auto/Manual exposure, slider Brightness, Backlight, Gamma, Gain, 3 preset cepat (**Bawaan**, **Terang**, **Manual**), dan penerapan otomatis lewat CoreMediaIO setiap kali aplikasi kamera (Meet, Zoom, FaceTime, Photo Booth) mulai aktif atau setelah bangun dari sleep.
 - **Info hardware:** status charger, kesehatan baterai, suhu baterai, versi firmware EC (`MVER.SVER.KBDV.TVER`), dan status Fn Lock.
 - **Pengaturan P-state CPU:** toggle P-state otomatis (PPM) via `AMDRyzenCPUPowerManagement.kext`.
 - **Buka saat login:** integrasi native `SMAppService.mainApp`.
@@ -144,7 +150,7 @@ Aplikasi ini hanya tampil di top bar (`LSUIElement = true`, tanpa ikon Dock dan 
 
 ### Cara Pemasangan
 
-1. Unduh `AxiooPanel-1.0.0.zip` dan `AMDSleepFix-2.1.1.zip` dari halaman [Releases](https://github.com/cutefishaep/AxiooPanel/releases).
+1. Unduh `AxiooPanel-1.1.0.zip` dan `AMDSleepFix-2.1.1.zip` dari halaman [Releases](https://github.com/cutefishaep/AxiooPanel/releases).
 2. Ekstrak `Axioo Panel.app` lalu pindahkan ke `/Applications/`.
 3. Ganti `EFI/OC/Kexts/AMDSleepFix.kext` di partisi EFI OpenCore dengan `AMDSleepFix.kext` (`2.1.1`), lalu restart.
    - Jika sudah memakai EFI dari [cutefishaep/hype5x3](https://github.com/cutefishaep/hype5x3), `config.plist` tidak perlu diubah.

@@ -3,6 +3,8 @@ import SwiftUI
 /// Compact popover shown from the menu bar icon.
 struct PopoverView: View {
     @EnvironmentObject var model: PanelModel
+    @EnvironmentObject var camera: CameraController
+    @State private var showCamera = false
     @State private var showDetails = false
 
     var body: some View {
@@ -18,6 +20,28 @@ struct PopoverView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Divider()
+            DisclosureGroup(isExpanded: $showCamera) {
+                cameraSection.padding(.top, 8)
+            } label: {
+                HStack {
+                    Text("Kamera")
+                    Spacer()
+                    HStack(spacing: 4) {
+                        if camera.isRunning {
+                            Circle().fill(.green).frame(width: 6, height: 6)
+                        }
+                        Text(camera.summaryBadge)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(camera.isRunning ? .green : .secondary)
+                    }
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.quaternary.opacity(0.6), in: Capsule())
+                }
+            }
+            .font(.callout)
+            .onChange(of: showCamera) { expanded in
+                if expanded { camera.refreshHardware() }
+            }
             DisclosureGroup("Detail", isExpanded: $showDetails) {
                 details.padding(.top, 6)
             }
@@ -95,6 +119,90 @@ struct PopoverView: View {
                 .controlSize(.small)
                 .disabled(!model.panelSupportsProfiles)
         }
+    }
+
+    // MARK: Camera
+
+    private var cameraSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !camera.found {
+                Text("Webcam UVC tidak ditemukan.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 6) {
+                    ForEach(CameraPreset.allCases) { preset in
+                        CameraPresetButton(preset: preset,
+                                           selected: camera.activePreset == preset) {
+                            camera.applyPreset(preset)
+                        }
+                    }
+                }
+
+                Toggle("Low-Light (Auto-FPS)", isOn: Binding(
+                    get: { camera.settings.lowLight },
+                    set: { camera.setLowLight($0) }))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(!camera.settings.autoExposure)
+
+                Toggle("Auto Exposure", isOn: Binding(
+                    get: { camera.settings.autoExposure },
+                    set: { camera.setAutoExposure($0) }))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                if !camera.settings.autoExposure {
+                    CameraSlider(title: "Exposure",
+                                 value: Binding(
+                                    get: { Double(camera.settings.exposure) },
+                                    set: { camera.setExposure(Int($0.rounded())) }),
+                                 range: Double(camera.exposureRange.lowerBound)...Double(min(camera.exposureRange.upperBound, 1250)),
+                                 display: "\(camera.settings.exposure)")
+                } else if camera.liveExposure > 0 {
+                    Row(key: "Exposure aktif", value: "\(camera.liveExposure)")
+                }
+
+                CameraSlider(title: "Brightness",
+                             value: Binding(
+                                get: { Double(camera.settings.brightness) },
+                                set: { camera.setBrightness(Int($0.rounded())) }),
+                             range: Double(camera.brightnessRange.lowerBound)...Double(camera.brightnessRange.upperBound),
+                             display: "\(camera.settings.brightness)")
+
+                CameraSlider(title: "Backlight",
+                             value: Binding(
+                                get: { Double(camera.settings.backlight) },
+                                set: { camera.setBacklight(Int($0.rounded())) }),
+                             range: Double(camera.backlightRange.lowerBound)...Double(camera.backlightRange.upperBound),
+                             display: "\(camera.settings.backlight)")
+
+                CameraSlider(title: "Gamma",
+                             value: Binding(
+                                get: { Double(camera.settings.gamma) },
+                                set: { camera.setGamma(Int($0.rounded())) }),
+                             range: Double(camera.gammaRange.lowerBound)...Double(camera.gammaRange.upperBound),
+                             display: "\(camera.settings.gamma)")
+
+                CameraSlider(title: "Gain",
+                             value: Binding(
+                                get: { Double(camera.settings.gain) },
+                                set: { camera.setGain(Int($0.rounded())) }),
+                             range: Double(camera.gainRange.lowerBound)...Double(camera.gainRange.upperBound),
+                             display: "\(camera.settings.gain)")
+
+                Toggle("Terapkan otomatis saat kamera aktif", isOn: $camera.autoApply)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+
+                if let err = camera.statusMessage {
+                    Text(err)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        .font(.caption)
     }
 
     // MARK: Details
@@ -205,6 +313,46 @@ private struct Row: View {
             Text(key).foregroundStyle(.secondary)
             Spacer()
             Text(value)
+        }
+    }
+}
+
+private struct CameraPresetButton: View {
+    let preset: CameraPreset
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: preset.symbol).font(.caption2)
+                Text(preset.title).font(.caption2.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 28)
+            .background(selected ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.quaternary.opacity(0.5)),
+                        in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct CameraSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let display: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title).foregroundStyle(.secondary)
+                Spacer()
+                Text(display).monospacedDigit()
+            }
+            Slider(value: $value, in: range)
+                .controlSize(.mini)
         }
     }
 }

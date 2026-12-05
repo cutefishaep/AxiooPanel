@@ -3,18 +3,29 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-1.1.0}"
 OUT="${ROOT}/build/app"
 APP="${OUT}/Axioo Panel.app"
 CONTENTS="${APP}/Contents"
 
+if ! xcrun --find swiftc >/dev/null 2>&1 && [ -d /Library/Developer/CommandLineTools ]; then
+  export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+fi
+
 rm -rf "${OUT}"
 mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Resources" "${OUT}/icon.iconset"
+
+echo "==> Compiling UVC C bridge"
+xcrun clang -O2 -target x86_64-apple-macos13.0 \
+  -c "${ROOT}/app/Sources/UVCBridge.c" \
+  -o "${OUT}/UVCBridge.o"
 
 echo "==> Compiling Swift sources"
 xcrun swiftc -O -swift-version 5 -parse-as-library \
   -target x86_64-apple-macos13.0 \
-  -framework SwiftUI -framework AppKit -framework IOKit -framework ServiceManagement \
+  -import-objc-header "${ROOT}/app/Sources/UVCBridge.h" \
+  -framework SwiftUI -framework AppKit -framework IOKit -framework ServiceManagement -framework CoreMediaIO \
+  "${OUT}/UVCBridge.o" \
   "${ROOT}"/app/Sources/*.swift \
   -o "${CONTENTS}/MacOS/AxiooPanel"
 
@@ -59,5 +70,5 @@ codesign --verify --deep --strict --verbose=2 "${APP}"
 
 echo "==> Packaging"
 (cd "${OUT}" && ditto -c -k --sequesterRsrc --keepParent "Axioo Panel.app" "AxiooPanel-${VERSION}.zip")
-rm -rf "${OUT}/icon.iconset"
+rm -rf "${OUT}/icon.iconset" "${OUT}/UVCBridge.o"
 ls -lh "${OUT}"
